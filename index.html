@@ -1,0 +1,725 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>粉丝の审判 · 手势占卜</title>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js"></script>
+    <style>
+        * { user-select: none; box-sizing: border-box; }
+        body {
+            background: radial-gradient(circle at 20% 30%, #0a0c1a, #010101);
+            font-family: 'Segoe UI', 'Georgia', serif;
+            color: #f3e9c0;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            margin: 0;
+            padding: 20px;
+        }
+        .tarot-container {
+            max-width: 1300px;
+            width: 100%;
+            background: rgba(0, 0, 0, 0.5);
+            backdrop-filter: blur(4px);
+            border-radius: 48px;
+            padding: 15px 20px 20px;
+            border: 1px solid #dbb45c;
+        }
+        h1 { text-align: center; font-size: 2rem; letter-spacing: 6px; margin: 0 0 4px; text-shadow: 0 0 8px #ffc107; }
+        .sub { text-align: center; opacity: 0.8; margin-bottom: 12px; font-size: 0.9rem; }
+        #revealArea { display: none; text-align: center; margin: 10px 0 20px; flex-direction: column; align-items: center; }
+        .reveal-slots { display: flex; justify-content: center; gap: 30px; flex-wrap: wrap; }
+        .reveal-slot {
+            background: rgba(25, 20, 10, 0.7);
+            backdrop-filter: blur(8px);
+            border-radius: 28px;
+            padding: 12px 5px;
+            border: 1px solid #e6bc6e;
+            width: 180px;
+            position: relative;
+            cursor: pointer;
+            transition: all 0.2s ease;
+        }
+        .reveal-slot:hover {
+            transform: scale(1.02);
+            box-shadow: 0 0 15px rgba(255,215,0,0.5);
+        }
+        .slot-label { font-size: 1.1rem; font-weight: bold; letter-spacing: 2px; border-bottom: 1px solid #ffdf80; display: inline-block; margin-bottom: 8px; }
+        .custom-text { font-size: 0.7rem; background: rgba(0,0,0,0.6); border-radius: 20px; padding: 4px 6px; margin-top: 8px; color: #ffe0a3; opacity: 0; transition: opacity 0.3s ease; }
+        .custom-text.visible { opacity: 1; }
+        .reveal-card {
+            width: 120px;
+            height: 180px;
+            margin: 10px auto;
+            border-radius: 16px;
+            border: 2px solid gold;
+            box-shadow: 0 8px 20px rgba(0,0,0,0.5);
+            overflow: hidden;
+            animation: fadeInScale 0.4s ease-out forwards;
+        }
+        .reveal-card img, .reveal-card video {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+        }
+        @keyframes fadeInScale { 0% { opacity: 0; transform: scale(0.5) translateY(30px); } 100% { opacity: 1; transform: scale(1) translateY(0); } }
+        .cards-area { margin-bottom: 20px; position: relative; }
+        canvas#cardCanvas {
+            width: 100%;
+            background: #070411;
+            border-radius: 32px;
+            display: block;
+            margin: 0 auto;
+            cursor: pointer;
+        }
+        .gesture-panel {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            background: #1f1b0e;
+            border-radius: 60px;
+            padding: 8px 20px;
+            margin: 12px 0 15px;
+            gap: 15px;
+            flex-wrap: wrap;
+        }
+        .timer-ring { width: 56px; height: 56px; border-radius: 50%; background: conic-gradient(#ffd966 0deg, #3a2e1f 0deg); display: flex; align-items: center; justify-content: center; font-weight: bold; font-size: 1rem; box-shadow: 0 0 6px gold; }
+        .status-text { background: #000000aa; padding: 5px 18px; border-radius: 36px; font-weight: bold; font-size: 0.9rem; }
+        .action-buttons { display: flex; justify-content: center; margin: 8px 0 12px; }
+        .reset-btn {
+            background: #2b2415;
+            border: 1px solid #e6bc6e;
+            color: #fff0cf;
+            padding: 8px 24px;
+            border-radius: 40px;
+            font-weight: bold;
+            font-size: 0.9rem;
+            cursor: pointer;
+            transition: 0.15s;
+        }
+        .reset-btn:hover {
+            background: #4f3e1f;
+            transform: scale(1.02);
+        }
+        footer { text-align: center; margin-top: 12px; font-size: 0.7rem; opacity: 0.6; }
+        .music-btn { position: fixed; bottom: 20px; right: 20px; width: 48px; height: 48px; border-radius: 50%; background: rgba(0,0,0,0.7); border: 2px solid gold; cursor: pointer; display: flex; align-items: center; justify-content: center; font-size: 24px; transition: 0.2s; backdrop-filter: blur(4px); z-index: 1000; }
+        .music-btn:hover { transform: scale(1.05); background: rgba(0,0,0,0.9); box-shadow: 0 0 10px gold; }
+        .debug-panel {
+            background: rgba(0,0,0,0.6);
+            border-radius: 16px;
+            padding: 8px;
+            margin-top: 15px;
+            font-size: 12px;
+            font-family: monospace;
+            border: 1px solid #ffd966;
+            text-align: center;
+        }
+        /* 全屏视频模态框 */
+        .video-modal {
+            display: none;
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(0,0,0,0.95);
+            z-index: 2000;
+            justify-content: center;
+            align-items: center;
+            flex-direction: column;
+        }
+        .video-modal video {
+            width: 80%;
+            max-width: 1000px;
+            height: auto;
+            max-height: 80vh;
+            border: 4px solid gold;
+            border-radius: 20px;
+            box-shadow: 0 0 30px rgba(255,215,0,0.5);
+        }
+        .video-modal .close-btn {
+            margin-top: 30px;
+            background: #2b2415;
+            border: 1px solid #e6bc6e;
+            color: #fff0cf;
+            padding: 8px 24px;
+            border-radius: 40px;
+            font-weight: bold;
+            font-size: 0.9rem;
+            cursor: pointer;
+            transition: 0.15s;
+        }
+        .video-modal .close-btn:hover {
+            background: #4f3e1f;
+            transform: scale(1.02);
+        }
+        /* 全屏图片模态框 */
+        .image-modal {
+            display: none;
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(0,0,0,0.95);
+            z-index: 2000;
+            justify-content: center;
+            align-items: center;
+            flex-direction: column;
+        }
+        .image-modal img {
+            max-width: 90%;
+            max-height: 80vh;
+            width: auto;
+            height: auto;
+            object-fit: contain;
+            border: 4px solid gold;
+            border-radius: 20px;
+            box-shadow: 0 0 30px rgba(255,215,0,0.5);
+        }
+        .image-modal .close-btn {
+            margin-top: 30px;
+            background: #2b2415;
+            border: 1px solid #e6bc6e;
+            color: #fff0cf;
+            padding: 8px 24px;
+            border-radius: 40px;
+            font-weight: bold;
+            font-size: 0.9rem;
+            cursor: pointer;
+            transition: 0.15s;
+        }
+        .image-modal .close-btn:hover {
+            background: #4f3e1f;
+            transform: scale(1.02);
+        }
+        @media (max-width: 700px) {
+            .video-modal video, .image-modal img { width: 95%; }
+        }
+    </style>
+</head>
+<body>
+<div class="tarot-container">
+    <h1>✨ 粉丝の审判 ✨</h1>
+    <div class="sub">我不可能会尴尬！......吧？</div>
+    <div id="revealArea">
+        <div class="reveal-slots">
+            <div class="reveal-slot" data-index="0"><div class="slot-label">📌 第一张</div><div id="revealPast" style="margin: 10px auto; min-height: 180px;"></div><div id="pastText" class="custom-text">Crush心动005<br>@一休呀！</div></div>
+            <div class="reveal-slot" data-index="1"><div class="slot-label">✌️ 第二张</div><div id="revealNow" style="margin: 10px auto; min-height: 180px;"></div><div id="nowText" class="custom-text">Crush心动005<br>@一休呀！</div></div>
+            <div class="reveal-slot" data-index="2"><div class="slot-label">👌 第三张</div><div id="revealFuture" style="margin: 10px auto; min-height: 180px;"></div><div id="futureText" class="custom-text">Crush心动005<br>@一休呀！</div></div>
+        </div>
+        <button id="resetAfterReveal" class="reset-btn" style="margin-top: 20px;">🔄 重新抽牌 (也可五指张开)</button>
+    </div>
+    <div class="cards-area">
+        <canvas id="cardCanvas" width="1000" height="500" style="width:100%; height:auto; background:#070411; border-radius: 32px;"></canvas>
+    </div>
+    <div class="gesture-panel">
+        <div class="gesture-icon">🤜👉</div>
+        <div class="timer-ring" id="timerRing">0%</div>
+        <div class="status-text" id="gestureStatus">⚡ 等待手势</div>
+        <div style="font-size:0.75rem;">小光圈变绿 → 对准牌 → 保持1秒抽牌</div>
+    </div>
+    <div class="action-buttons">
+        <button id="resetBtn" class="reset-btn">🔄 重新抽牌 (五指张开也可重置)</button>
+    </div>
+    <footer>抽牌规则：22张牌背，每次抽3张（2张不同图片+1个视频）。翻牌后：☝️食指1放大第一张，✌️剪刀手放大第二张，👌OK手势放大第三张，点击卡片也可放大。握拳关闭，五指张开重置洗牌。</footer>
+    <div class="debug-panel" id="debugPanel">
+        🖐️ 手势识别: <span id="gestureDebug">等待手势...</span><br>
+        🎬 视频/图片状态: <span id="videoStatus">未加载</span>
+    </div>
+</div>
+<div class="music-btn" id="musicToggleBtn">🎵</div>
+
+<!-- 全屏视频模态框 -->
+<div id="videoModal" class="video-modal">
+    <video id="modalVideo" controls autoplay></video>
+    <button class="close-btn" id="closeVideoModalBtn">关闭</button>
+</div>
+
+<!-- 全屏图片模态框 -->
+<div id="imageModal" class="image-modal">
+    <img id="modalImage" src="" alt="大图">
+    <button class="close-btn" id="closeImageModalBtn">关闭</button>
+</div>
+
+<script>
+    // ==================== 图片库（14张） ====================
+    const IMAGES = [
+        "https://a.tuchuangyun.top/autoupload/NhDBK75FzuIkNahVbSLSH0vitJPXoDWeRJUjK09TY04XXCK0EeRkfAkZ77sTS8YJ/20260421/DpCr/720X1610/image_1776782296030_0.jpg",
+        "https://a.tuchuangyun.top/autoupload/NhDBK75FzuIkNahVbSLSH0vitJPXoDWeRJUjK09TY04XXCK0EeRkfAkZ77sTS8YJ/20260421/oqHc/1080X2341/image_1776782296030_1.jpg",
+        "https://a.tuchuangyun.top/autoupload/NhDBK75FzuIkNahVbSLSH0vitJPXoDWeRJUjK09TY04XXCK0EeRkfAkZ77sTS8YJ/20260421/ZCFf/720X1360/image_1776782296030_2.jpg",
+        "https://a.tuchuangyun.top/autoupload/NhDBK75FzuIkNahVbSLSH0vitJPXoDWeRJUjK09TY04XXCK0EeRkfAkZ77sTS8YJ/20260421/Vqqj/720X1610/image_1776782296030_3.jpg",
+        "https://a.tuchuangyun.top/autoupload/NhDBK75FzuIkNahVbSLSH0vitJPXoDWeRJUjK09TY04XXCK0EeRkfAkZ77sTS8YJ/20260421/YC9B/1179X2096/image_1776782296030_4.jpg",
+        "https://a.tuchuangyun.top/autoupload/NhDBK75FzuIkNahVbSLSH0vitJPXoDWeRJUjK09TY04XXCK0EeRkfAkZ77sTS8YJ/20260421/VPU7/1290X2093/image_1776782296030_5.jpg",
+        "https://a.tuchuangyun.top/autoupload/NhDBK75FzuIkNahVbSLSH0vitJPXoDWeRJUjK09TY04XXCK0EeRkfAkZ77sTS8YJ/20260421/2nXN/1080X1891/image_1776782296030_6.jpg",
+        "https://a.tuchuangyun.top/autoupload/NhDBK75FzuIkNahVbSLSH0vitJPXoDWeRJUjK09TY04XXCK0EeRkfAkZ77sTS8YJ/20260421/yfnt/1080X2347/image_1776782296030_7.jpg",
+        "https://a.tuchuangyun.top/autoupload/NhDBK75FzuIkNahVbSLSH0vitJPXoDWeRJUjK09TY04XXCK0EeRkfAkZ77sTS8YJ/20260421/chBG/720X1610/image_1776782296030_8.jpg",
+        "https://a.tuchuangyun.top/autoupload/NhDBK75FzuIkNahVbSLSH0vitJPXoDWeRJUjK09TY04XXCK0EeRkfAkZ77sTS8YJ/20260421/BRKb/1245X1245/image_1776782391830_0.jpg",
+        "https://a.tuchuangyun.top/autoupload/NhDBK75FzuIkNahVbSLSH0vitJPXoDWeRJUjK09TY04XXCK0EeRkfAkZ77sTS8YJ/20260421/hMuk/1260X1992/image_1776782391830_1.jpg",
+        "https://a.tuchuangyun.top/autoupload/NhDBK75FzuIkNahVbSLSH0vitJPXoDWeRJUjK09TY04XXCK0EeRkfAkZ77sTS8YJ/20260421/7Jbg/1260X1916/image_1776782391830_2.jpg",
+        "https://a.tuchuangyun.top/autoupload/NhDBK75FzuIkNahVbSLSH0vitJPXoDWeRJUjK09TY04XXCK0EeRkfAkZ77sTS8YJ/20260421/pSF9/1170X1558/image_1776782391830_3.jpg",
+        "https://a.tuchuangyun.top/autoupload/NhDBK75FzuIkNahVbSLSH0vitJPXoDWeRJUjK09TY04XXCK0EeRkfAkZ77sTS8YJ/20260421/cHzf/1170X2532/image_1776782469443_0.jpg"
+    ];
+    // 视频库（9个）
+    const VIDEOS = [
+        "https://a.tuchuangyun.top/autoupload/NhDBK75FzuIkNahVbSLSH0vitJPXoDWeRJUjK09TY04XXCK0EeRkfAkZ77sTS8YJ/20260421/QPI4/video_1776782142458_0.mp4",
+        "https://a.tuchuangyun.top/autoupload/NhDBK75FzuIkNahVbSLSH0vitJPXoDWeRJUjK09TY04XXCK0EeRkfAkZ77sTS8YJ/20260421/ZtIa/video_1776782142458_1.mp4",
+        "https://a.tuchuangyun.top/autoupload/NhDBK75FzuIkNahVbSLSH0vitJPXoDWeRJUjK09TY04XXCK0EeRkfAkZ77sTS8YJ/20260421/EcDd/video_1776782142458_2.mp4",
+        "https://a.tuchuangyun.top/autoupload/NhDBK75FzuIkNahVbSLSH0vitJPXoDWeRJUjK09TY04XXCK0EeRkfAkZ77sTS8YJ/20260421/O582/video_1776782142458_3.mp4",
+        "https://a.tuchuangyun.top/autoupload/NhDBK75FzuIkNahVbSLSH0vitJPXoDWeRJUjK09TY04XXCK0EeRkfAkZ77sTS8YJ/20260421/avai/video_1776782142458_4.mp4",
+        "https://a.tuchuangyun.top/autoupload/NhDBK75FzuIkNahVbSLSH0vitJPXoDWeRJUjK09TY04XXCK0EeRkfAkZ77sTS8YJ/20260421/E74D/video_1776782142458_5.mp4",
+        "https://a.tuchuangyun.top/autoupload/NhDBK75FzuIkNahVbSLSH0vitJPXoDWeRJUjK09TY04XXCK0EeRkfAkZ77sTS8YJ/20260421/DpPC/video_1776782142458_6.mp4",
+        "https://a.tuchuangyun.top/autoupload/NhDBK75FzuIkNahVbSLSH0vitJPXoDWeRJUjK09TY04XXCK0EeRkfAkZ77sTS8YJ/20260421/jmg5/video_1776782142458_7.mp4",
+        "https://a.tuchuangyun.top/autoupload/NhDBK75FzuIkNahVbSLSH0vitJPXoDWeRJUjK09TY04XXCK0EeRkfAkZ77sTS8YJ/20260421/Hc4c/video_1776782142458_8.mp4"
+    ];
+    // =========================================================================
+
+    // ---------- 背景音乐 ----------
+    const bgMusic = new Audio("https://audio.fukit.cn/autoupload/f/NhDBK75FzuIkNahVbSLSH0vitJPXoDWeRJUjK09TY04XXCK0EeRkfAkZ77sTS8YJ/20260419/tZex/%E8%AF%B4%E6%98%8E%E9%9F%B3%E4%B9%90.mp3");
+    bgMusic.loop = true;
+    bgMusic.volume = 0.4;
+    let musicPlaying = false;
+    let musicAttempted = false;
+    const musicBtn = document.getElementById('musicToggleBtn');
+    function startMusic() { if (musicPlaying) return; bgMusic.play().then(() => { musicPlaying = true; musicBtn.innerHTML = "🔊"; }).catch(e => console.log("音乐需手动", e)); }
+    function toggleMusic() { if (musicPlaying) { bgMusic.pause(); musicPlaying = false; musicBtn.innerHTML = "🔇"; } else { startMusic(); } }
+    musicBtn.addEventListener('click', toggleMusic);
+    function attemptAutoPlay() { if (!musicPlaying && !musicAttempted) { musicAttempted = true; startMusic(); } }
+    
+    // ---------- 图片放大时的背景音乐（每次打开都重新播放） ----------
+    const imageBgMusic = new Audio("https://a.tuchuangyun.top/autoupload/NhDBK75FzuIkNahVbSLSH0vitJPXoDWeRJUjK09TY04XXCK0EeRkfAkZ77sTS8YJ/20260421/wOLA/%E8%A7%86%E9%A2%91%E8%BD%AC%E9%9F%B3%E9%A2%9120260421231033.mp3");
+    imageBgMusic.loop = false;
+    imageBgMusic.volume = 0.6;
+    
+    let isModalOpen = false;
+    let musicWasPlaying = false;
+    
+    // ---------- 抽牌数据管理 ----------
+    function getRandomImages(count) {
+        if (count > IMAGES.length) count = IMAGES.length;
+        const shuffled = [...IMAGES];
+        for (let i = shuffled.length - 1; i > 0; i--) {
+            const j = Math.floor(Math.random() * (i + 1));
+            [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
+        }
+        return shuffled.slice(0, count);
+    }
+    function getRandomVideo() { return VIDEOS[Math.floor(Math.random() * VIDEOS.length)]; }
+    function generateThreeCards() {
+        const images = getRandomImages(2);
+        const video = getRandomVideo();
+        let cards = [
+            { type: "image", src: images[0] },
+            { type: "image", src: images[1] },
+            { type: "video", src: video }
+        ];
+        for (let i = cards.length - 1; i > 0; i--) {
+            const j = Math.floor(Math.random() * (i + 1));
+            [cards[i], cards[j]] = [cards[j], cards[i]];
+        }
+        return cards;
+    }
+    let currentRoundCards = null;
+    
+    // ---------- 模态框控制 ----------
+    const videoModal = document.getElementById('videoModal');
+    const modalVideo = document.getElementById('modalVideo');
+    const imageModal = document.getElementById('imageModal');
+    const modalImage = document.getElementById('modalImage');
+    
+    function pauseMusicIfNeeded() {
+        if (musicPlaying && !musicWasPlaying) {
+            musicWasPlaying = true;
+            bgMusic.pause();
+            musicPlaying = false;
+            musicBtn.innerHTML = "🔇";
+        }
+    }
+    
+    function resumeMusicIfNeeded() {
+        if (musicWasPlaying) {
+            bgMusic.play().then(() => {
+                musicPlaying = true;
+                musicBtn.innerHTML = "🔊";
+                musicWasPlaying = false;
+            }).catch(e => console.log("恢复音乐失败", e));
+        }
+    }
+    
+    function playImageMusic() {
+        imageBgMusic.pause();
+        imageBgMusic.currentTime = 0;
+        imageBgMusic.play().catch(e => console.log("图片背景音乐播放失败", e));
+    }
+    
+    function stopImageMusic() {
+        imageBgMusic.pause();
+        imageBgMusic.currentTime = 0;
+    }
+    
+    function closeAllModals() {
+        if (!isModalOpen) return;
+        videoModal.style.display = 'none';
+        if (modalVideo) { modalVideo.pause(); modalVideo.src = ''; }
+        imageModal.style.display = 'none';
+        modalImage.src = '';
+        isModalOpen = false;
+        resumeMusicIfNeeded();
+        stopImageMusic();
+    }
+    
+    function openVideoFullscreen(url) {
+        if (!url || isModalOpen) return;
+        closeAllModals();
+        pauseMusicIfNeeded();
+        modalVideo.src = url;
+        modalVideo.load();
+        modalVideo.play().catch(e => console.log("视频自动播放失败", e));
+        videoModal.style.display = 'flex';
+        isModalOpen = true;
+        document.getElementById("videoStatus").innerHTML = "全屏视频播放中";
+    }
+    
+    function openImageFullscreen(url) {
+        if (!url || isModalOpen) return;
+        closeAllModals();
+        pauseMusicIfNeeded();
+        modalImage.src = url;
+        imageModal.style.display = 'flex';
+        isModalOpen = true;
+        document.getElementById("videoStatus").innerHTML = "全屏图片显示";
+        playImageMusic();
+    }
+    
+    function enlargeCard(index) {
+        if (index < 0 || index >= drawnTempCards.length) return;
+        const cardData = drawnTempCards[index].cardData;
+        if (cardData.type === "video") openVideoFullscreen(cardData.src);
+        else openImageFullscreen(cardData.src);
+    }
+    
+    // ---------- 手势识别 ----------
+    function isExtended(landmarks, tipIdx, pipIdx) {
+        return landmarks[tipIdx].y < landmarks[pipIdx].y;
+    }
+    
+    function isOneGesture(landmarks) {
+        const indexExt = isExtended(landmarks, 8, 6);
+        const middleBent = !isExtended(landmarks, 12, 10);
+        const ringBent = !isExtended(landmarks, 16, 14);
+        const pinkyBent = !isExtended(landmarks, 20, 18);
+        return indexExt && middleBent && ringBent && pinkyBent;
+    }
+    
+    function isTwoGesture(landmarks) {
+        const indexExt = isExtended(landmarks, 8, 6);
+        const middleExt = isExtended(landmarks, 12, 10);
+        const ringBent = !isExtended(landmarks, 16, 14);
+        const pinkyBent = !isExtended(landmarks, 20, 18);
+        return indexExt && middleExt && ringBent && pinkyBent;
+    }
+    
+    function isOKGesture(landmarks) {
+        const thumbTip = landmarks[4];
+        const indexTip = landmarks[8];
+        const dist = Math.hypot(thumbTip.x - indexTip.x, thumbTip.y - indexTip.y);
+        return dist < 0.08;
+    }
+    
+    function isFistGesture(landmarks) {
+        const fingers = [[8,6],[12,10],[16,14],[20,18]];
+        for (let [tip, pip] of fingers) {
+            if (landmarks[tip].y < landmarks[pip].y - 0.02) return false;
+        }
+        return true;
+    }
+    
+    function isDrawGesture(landmarks) {
+        const indexExt = isExtended(landmarks, 8, 6);
+        const middleBent = !isExtended(landmarks, 12, 10);
+        const ringBent = !isExtended(landmarks, 16, 14);
+        const pinkyBent = !isExtended(landmarks, 20, 18);
+        return indexExt && middleBent && ringBent && pinkyBent;
+    }
+    
+    function isResetGesture(landmarks) {
+        const fingers = [[8,6],[12,10],[16,14],[20,18]];
+        for (let [tip, pip] of fingers) {
+            if (landmarks[tip].y > landmarks[pip].y - 0.03) return false;
+        }
+        const thumbTip = landmarks[4];
+        const thumbMcp = landmarks[1];
+        if (Math.abs(thumbTip.x - thumbMcp.x) < 0.05) return false;
+        return true;
+    }
+    
+    // ---------- 塔罗牌核心逻辑 ----------
+    const CANVAS_W = 1000, CANVAS_H = 500;
+    let canvas = document.getElementById('cardCanvas');
+    let ctx = canvas.getContext('2d');
+    canvas.width = CANVAS_W; canvas.height = CANVAS_H;
+    let isDeckStacked = true, isSpread = false, cards = [], drawnTempCards = [], phase = 0, isRevealMode = false, pendingRevealTimeout = null;
+    let ringCenter = { x: CANVAS_W/2, y: CANVAS_H - 130 }, ringRadius = 60, cardRadius = 230, startAngleDeg = -165, endAngleDeg = -15, totalCardsCount = 22, cardW = 68, cardH = 102;
+    let ringPulse = 0, ringDirection = 1, currentGestureValid = false, fingerTipPos = { x: CANVAS_W/2, y: CANVAS_H/2 }, hoverCardId = null, timerSec = 0, timerActive = false, timerIntervalId = null, frameSkip = 2, frameIdx = 0;
+    let resetGestureActive = false, resetTimerSec = 0, resetTimerInterval = null, isShuffling = false, shuffleStartTime = 0, shuffleSpeed = 8;
+    
+    function drawCardBack(x, y, w, h, highlight=false) {
+        ctx.save();
+        ctx.shadowBlur = highlight ? 12 : 4;
+        ctx.shadowColor = highlight ? "gold" : "rgba(255,215,0,0.4)";
+        const grad = ctx.createLinearGradient(x, y, x+w, y+h);
+        grad.addColorStop(0, "#1a0f2e");
+        grad.addColorStop(1, "#2d1b4e");
+        ctx.fillStyle = grad;
+        ctx.fillRect(x, y, w, h);
+        ctx.strokeStyle = "#e6c87e";
+        ctx.lineWidth = 2;
+        ctx.strokeRect(x+2, y+2, w-4, h-4);
+        ctx.strokeStyle = "#ffdf99";
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(x+4, y+4, w-8, h-8);
+        ctx.font = `${Math.floor(w*0.2)}px "Segoe UI", "Georgia"`;
+        ctx.fillStyle = "#ffd966";
+        ctx.fillText("🌙", x+8, y+20);
+        ctx.fillText("✨", x+w-22, y+22);
+        ctx.fillText("⭐", x+8, y+h-12);
+        ctx.fillText("🌙", x+w-22, y+h-12);
+        let centerX = x + w/2;
+        let centerY = y + h/2;
+        let outerR = Math.min(w, h) * 0.28;
+        let innerR = outerR * 0.4;
+        let points = 5;
+        let step = Math.PI / points;
+        let rot = Math.PI / 2 * 3;
+        ctx.beginPath();
+        for(let i=0; i<points; i++) {
+            let x1 = centerX + Math.cos(rot + i*step*2) * outerR;
+            let y1 = centerY + Math.sin(rot + i*step*2) * outerR;
+            let x2 = centerX + Math.cos(rot + (i*2+1)*step) * innerR;
+            let y2 = centerY + Math.sin(rot + (i*2+1)*step) * innerR;
+            if(i===0) ctx.moveTo(x1, y1);
+            else ctx.lineTo(x1, y1);
+            ctx.lineTo(x2, y2);
+        }
+        ctx.closePath();
+        ctx.fillStyle = "#ffd966";
+        ctx.shadowBlur = 8;
+        ctx.fill();
+        ctx.strokeStyle = "#b8860b";
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+        ctx.fillStyle = "#ffe4b5";
+        ctx.font = `${Math.floor(w*0.12)}px "Segoe UI"`;
+        for(let i=0; i<8; i++) { let angle = (i / 8) * Math.PI * 2; let starX = centerX + Math.cos(angle) * outerR * 1.3; let starY = centerY + Math.sin(angle) * outerR * 1.3; ctx.fillText("★", starX-5, starY+5); }
+        ctx.font = `italic ${Math.floor(w*0.1)}px "Georgia"`;
+        ctx.fillStyle = "#c9ae6d";
+        ctx.fillText("☆ TAROT ☆", centerX-30, y+h-10);
+        ctx.restore();
+    }
+    
+    function initSpreadCards() { cards = []; for(let i=0; i<totalCardsCount; i++) cards.push({ id: i, removed: false, x: 0, y: 0, w: cardW, h: cardH }); computeCardPositions(); }
+    function computeCardPositions() { let active = cards.filter(c => !c.removed); let count = active.length; if(count===0) return; let angleStep = (endAngleDeg - startAngleDeg) / (count - 1); for(let idx=0; idx<count; idx++) { let card = active[idx]; let angleDeg = startAngleDeg + idx * angleStep; let angleRad = angleDeg * Math.PI / 180; let cx = ringCenter.x + cardRadius * Math.cos(angleRad); let cy = ringCenter.y + cardRadius * Math.sin(angleRad); card.x = cx - card.w/2; card.y = cy - card.h/2; } }
+    function drawStackedDeck() { let baseX = ringCenter.x - 50, baseY = ringCenter.y - 100, w = 100, h = 140, layers = 14; for(let i=layers-1; i>=0; i--) { let offsetX = (i%3)*1.5-2, offsetY = i*1.2, rot = (i%5-2)*0.02; ctx.save(); ctx.translate(baseX+offsetX, baseY+offsetY); ctx.rotate(rot); drawCardBack(0,0,w,h); ctx.restore(); } ctx.save(); ctx.shadowBlur=12; ctx.shadowColor="rgba(255,215,0,0.7)"; drawCardBack(baseX,baseY,w,h,true); ctx.restore(); }
+    function drawSpread() { let active = cards.filter(c => !c.removed); for(let card of active) drawCardBack(card.x, card.y, card.w, card.h, hoverCardId === card.id && currentGestureValid); }
+    function drawBigRing() { ringPulse += ringDirection*0.02; if(ringPulse>=1){ ringPulse=1; ringDirection=-1; } if(ringPulse<=0.5){ ringPulse=0.5; ringDirection=1; } let alpha=0.4+ringPulse*0.3, radiusPulse=ringRadius+ringPulse*8; ctx.save(); ctx.shadowBlur=12; ctx.shadowColor="rgba(255,215,0,0.8)"; ctx.beginPath(); ctx.arc(ringCenter.x, ringCenter.y, radiusPulse, 0, 2*Math.PI); ctx.strokeStyle=`rgba(255,215,0,${alpha})`; ctx.lineWidth=3; ctx.stroke(); ctx.beginPath(); ctx.arc(ringCenter.x, ringCenter.y, radiusPulse-5, 0, 2*Math.PI); ctx.strokeStyle=`rgba(255,200,100,${alpha*0.6})`; ctx.stroke(); ctx.font="bold 14px 'Segoe UI'"; ctx.fillStyle=`rgba(255,235,160,0.9)`; ctx.shadowBlur=4; ctx.fillText("✦ 手势区 ✦", ringCenter.x-45, ringCenter.y-12); ctx.restore(); }
+    function drawSmallRing() { let color = currentGestureValid ? "#00ffaa" : "#ff3366", glowColor = currentGestureValid ? "rgba(0,255,170,0.6)" : "rgba(255,51,102,0.6)"; ctx.save(); ctx.shadowBlur=10; ctx.shadowColor=glowColor; let x = Math.min(Math.max(fingerTipPos.x,0), CANVAS_W), y = Math.min(Math.max(fingerTipPos.y,0), CANVAS_H); ctx.beginPath(); ctx.arc(x, y, 10, 0, 2*Math.PI); ctx.fillStyle=`${color}88`; ctx.fill(); ctx.beginPath(); ctx.arc(x, y, 5, 0, 2*Math.PI); ctx.fillStyle=color; ctx.fill(); ctx.beginPath(); ctx.arc(x, y, 2, 0, 2*Math.PI); ctx.fillStyle="white"; ctx.fill(); ctx.restore(); }
+    function drawShuffleAnimation() { let elapsed = (Date.now() - shuffleStartTime)/1000; if(elapsed>=1.8){ isShuffling=false; isDeckStacked=false; isSpread=true; initSpreadCards(); drawnTempCards=[]; phase=0; isRevealMode=false; if(pendingRevealTimeout) clearTimeout(pendingRevealTimeout); document.getElementById("revealArea").style.display="none"; drawCanvas(); document.getElementById("gestureStatus").innerText="✨ 洗牌完成，请抽第一张牌 ✨"; return; } let angleOffset=elapsed*shuffleSpeed, allCards=[]; for(let i=0;i<totalCardsCount;i++) allCards.push({w:cardW,h:cardH}); let count=allCards.length, angleStep=(Math.PI*2)/count; for(let idx=0;idx<count;idx++){ let angle=idx*angleStep+angleOffset, cx=ringCenter.x+cardRadius*Math.cos(angle), cy=ringCenter.y+cardRadius*Math.sin(angle), x=cx-allCards[idx].w/2, y=cy-allCards[idx].h/2; drawCardBack(x,y,allCards[idx].w,allCards[idx].h); } ctx.save(); ctx.shadowBlur=20; ctx.shadowColor="gold"; for(let i=0;i<16;i++){ let a=angleOffset*2+i*Math.PI*2/16, x=ringCenter.x+Math.cos(a)*(cardRadius+25), y=ringCenter.y+Math.sin(a)*(cardRadius+25); ctx.beginPath(); ctx.arc(x,y,8,0,2*Math.PI); ctx.fillStyle=`rgba(255,215,0,${0.8-elapsed/2})`; ctx.fill(); } ctx.restore(); drawBigRing(); ctx.font="italic 14px Georgia"; ctx.fillStyle="#ffdd99"; ctx.fillText("✨ 洗牌中... 22张牌飞旋 ✨", ringCenter.x-120, ringCenter.y-70); }
+    
+    function drawCanvas() {
+        if(isShuffling){ drawShuffleAnimation(); return; }
+        ctx.clearRect(0,0,CANVAS_W,CANVAS_H);
+        if(isDeckStacked){
+            drawStackedDeck(); drawBigRing(); drawSmallRing();
+            ctx.font="italic 12px Georgia"; ctx.fillStyle="#dbb257";
+            ctx.fillText("✦ 五指张开保持1秒，洗牌展开 ✦", 20, 40);
+        } else if(isSpread && !isRevealMode){
+            drawSpread(); drawBigRing(); drawSmallRing();
+            ctx.font="italic 12px Georgia"; ctx.fillStyle="#dbb257";
+            if (phase < 3) {
+                ctx.fillText(`✦ 抽牌阶段 ${phase+1}/3，指向牌保持1秒 ✦`, 20, 40);
+            } else {
+                ctx.fillText("✨ 抽牌完成，是帅图续命，还是视频处刑？ ✨", 20, 40);
+            }
+            if(drawnTempCards.length>0){
+                let gap=20, totalWidth=drawnTempCards.length*cardW+(drawnTempCards.length-1)*gap, startX=ringCenter.x-totalWidth/2, yPos=ringCenter.y+15;
+                for(let i=0;i<drawnTempCards.length;i++){ let x=startX+i*(cardW+gap); drawCardBack(x,yPos,cardW,cardH); }
+            }
+        } else if(isRevealMode){
+            ctx.fillStyle="#070411"; ctx.fillRect(0,0,CANVAS_W,CANVAS_H);
+            drawBigRing(); drawSmallRing();
+            ctx.font="italic 14px Georgia"; ctx.fillStyle="#ffdd99";
+            ctx.fillText("✨ 翻牌仪式 ✨", ringCenter.x-60, ringCenter.y-30);
+        }
+    }
+    
+    function findNearestCard(px,py){ let minDist=55, closest=null; for(let card of cards.filter(c=>!c.removed)){ let cx=card.x+card.w/2, cy=card.y+card.h/2, dist=Math.hypot(px-cx,py-cy); if(dist<minDist){ minDist=dist; closest=card; } } return closest; }
+    function performDraw(cardId){ if(phase>=3) return false; let card=cards.find(c=>c.id===cardId); if(!card || card.removed) return false; if(phase===0) currentRoundCards=generateThreeCards(); const cardData=currentRoundCards[phase]; card.removed=true; drawnTempCards.push({cardData:cardData, cardId:cardId}); phase++; computeCardPositions(); drawCanvas(); if(phase===3){ document.getElementById("gestureStatus").innerText="抽牌完成，是帅图续命，还是视频处刑？"; if(pendingRevealTimeout) clearTimeout(pendingRevealTimeout); pendingRevealTimeout=setTimeout(()=>{ if(!isShuffling && !isRevealMode && phase===3 && !isDeckStacked) startRevealMode(); },1200); } else { document.getElementById("gestureStatus").innerText=`✅ 已抽 ${phase} 张，继续抽第 ${phase+1} 张`; } return true; }
+    function startRevealMode(){ if(isRevealMode) return; isRevealMode=true; isSpread=false; document.getElementById("revealArea").style.display="flex"; drawCanvas(); document.getElementById("revealPast").innerHTML=""; document.getElementById("revealNow").innerHTML=""; document.getElementById("revealFuture").innerHTML=""; document.getElementById("pastText").classList.remove("visible"); document.getElementById("nowText").classList.remove("visible"); document.getElementById("futureText").classList.remove("visible"); let index=0, slots=["revealPast","revealNow","revealFuture"], textIds=["pastText","nowText","futureText"]; function showNext(){ if(index>=drawnTempCards.length){ document.getElementById("gestureStatus").innerText="✨ 占卜完成，使用手指手势放大对应卡牌 ✨"; return; } const cardData=drawnTempCards[index].cardData, slotId=slots[index], textId=textIds[index], cardDiv=document.createElement("div"); cardDiv.className="reveal-card"; if(cardData.type==="video"){ const video=document.createElement("video"); video.src=cardData.src; video.autoplay=false; video.loop=false; video.muted=false; video.setAttribute("playsinline",""); video.style.width="100%"; video.style.height="100%"; video.style.objectFit="cover"; video.onloadeddata=()=>{ document.getElementById("videoStatus").innerHTML="视频已加载"; }; video.onerror=()=>{ document.getElementById("videoStatus").innerHTML="视频加载失败"; }; cardDiv.appendChild(video); } else { const img=document.createElement("img"); img.src=cardData.src; img.onerror=()=>{ img.src="https://picsum.photos/id/104/200/300"; }; cardDiv.appendChild(img); } document.getElementById(slotId).appendChild(cardDiv); setTimeout(()=>{ document.getElementById(textId).classList.add("visible"); },300); index++; setTimeout(showNext,1000); } showNext(); }
+    
+    function fullReset(){ if(isShuffling) return; if(pendingRevealTimeout) clearTimeout(pendingRevealTimeout); isDeckStacked=true; isSpread=false; isRevealMode=false; phase=0; drawnTempCards=[]; currentRoundCards=null; document.getElementById("revealArea").style.display="none"; document.getElementById("gestureStatus").innerText="🔄 重置完成，五指张开洗牌展开"; drawCanvas(); closeAllModals(); document.getElementById("videoStatus").innerHTML="未加载"; }
+    function startShuffleAndReset(){ if(isShuffling) return; fullReset(); isShuffling=true; shuffleStartTime=Date.now(); document.getElementById("gestureStatus").innerText="🃟 洗牌展开中... 🃟"; drawCanvas(); }
+    function startResetTimer(){ resetGestureActive=true; resetTimerSec=0; if(resetTimerInterval) clearInterval(resetTimerInterval); resetTimerInterval=setInterval(()=>{ resetTimerSec+=0.1; if(resetTimerSec>=1.0){ stopResetTimer(); if(!isShuffling) startShuffleAndReset(); } },100); }
+    function stopResetTimer(){ if(resetTimerInterval){ clearInterval(resetTimerInterval); resetTimerInterval=null; } resetGestureActive=false; resetTimerSec=0; }
+    function mapLandmarkToCanvas(lm){ let mirroredX=1-lm.x; return { x: mirroredX * CANVAS_W, y: lm.y * CANVAS_H }; }
+    let hands=null, camera=null, video=null;
+    
+    function onHandResults(results) {
+        if(isShuffling) return;
+        if(!results.multiHandLandmarks || results.multiHandLandmarks.length===0){
+            if(timerActive) stopTimer();
+            if(resetGestureActive) stopResetTimer();
+            currentGestureValid=false; hoverCardId=null; updateTimerRing(0);
+            document.getElementById("gestureStatus").innerText="🤚 未检测到手";
+            fingerTipPos={x:-50,y:-50};
+            drawCanvas();
+            document.getElementById("gestureDebug").innerHTML="未检测到手";
+            return;
+        }
+        let handLms=results.multiHandLandmarks[0];
+        let isDraw=isDrawGesture(handLms);
+        let isOne=isOneGesture(handLms);
+        let isTwo=isTwoGesture(handLms);
+        let isOK=isOKGesture(handLms);
+        let isFist=isFistGesture(handLms);
+        let isReset=isResetGesture(handLms);
+        let indexTip=handLms[8];
+        let mappedTip=mapLandmarkToCanvas(indexTip);
+        fingerTipPos=mappedTip;
+        
+        let gestureName="未知";
+        if(isReset) gestureName="五指张开（重置）";
+        else if(isDraw) gestureName="抽牌手势";
+        else if(isOne) gestureName="食指1（☝️）";
+        else if(isTwo) gestureName="剪刀手（✌️）";
+        else if(isOK) gestureName="OK手势（👌）";
+        else if(isFist) gestureName="握拳（✊）";
+        document.getElementById("gestureDebug").innerHTML=`${gestureName} | 食指Y:${indexTip.y.toFixed(2)}`;
+        
+        if((isDraw||isOne||isTwo||isOK||isFist||isReset) && !musicPlaying) attemptAutoPlay();
+        
+        if(isReset){
+            if(!resetGestureActive) startResetTimer();
+        } else {
+            if(resetGestureActive) stopResetTimer();
+        }
+        if(resetGestureActive){
+            currentGestureValid=false; hoverCardId=null; drawCanvas(); return;
+        }
+        
+        if(isRevealMode){
+            if(isFist){
+                closeAllModals();
+                document.getElementById("gestureStatus").innerText="✊ 握拳，已关闭放大窗口";
+            } else if(isOne){
+                if(!isModalOpen && drawnTempCards.length>=1){
+                    enlargeCard(0);
+                    document.getElementById("gestureStatus").innerText="☝️ 食指1，放大第一张牌";
+                }
+            } else if(isTwo){
+                if(!isModalOpen && drawnTempCards.length>=2){
+                    enlargeCard(1);
+                    document.getElementById("gestureStatus").innerText="✌️ 剪刀手，放大第二张牌";
+                }
+            } else if(isOK){
+                if(!isModalOpen && drawnTempCards.length>=3){
+                    enlargeCard(2);
+                    document.getElementById("gestureStatus").innerText="👌 OK手势，放大第三张牌";
+                }
+            } else {
+                if(isModalOpen) document.getElementById("gestureStatus").innerText="🎬 放大窗口已打开，握拳可关闭";
+                else document.getElementById("gestureStatus").innerText="✨ 占卜完成，使用手指手势放大对应卡牌";
+            }
+            currentGestureValid = isOne||isTwo||isOK||isFist;
+            if(timerActive) stopTimer();
+            hoverCardId=null;
+            drawCanvas();
+            return;
+        }
+        
+        if(isSpread && phase<3 && !isRevealMode && !isDeckStacked){
+            currentGestureValid=isDraw;
+            if(!isDraw){
+                if(timerActive) stopTimer();
+                hoverCardId=null;
+                updateTimerRing(0);
+                document.getElementById("gestureStatus").innerText="✋ 请握拳并伸出食指 (小光圈变红)";
+                drawCanvas();
+                return;
+            }
+            let cardUnder=findNearestCard(fingerTipPos.x, fingerTipPos.y);
+            if(cardUnder && !cardUnder.removed){
+                if(hoverCardId!==cardUnder.id){
+                    stopTimer(); timerSec=0; updateTimerRing(0);
+                    hoverCardId=cardUnder.id;
+                    document.getElementById("gestureStatus").innerText=`👉 指向牌面，保持1秒抽牌 (小光圈绿)`;
+                    startTimerForCard(cardUnder.id);
+                } else { if(!timerActive) startTimerForCard(cardUnder.id); }
+            } else {
+                if(timerActive) stopTimer();
+                hoverCardId=null;
+                updateTimerRing(0);
+                document.getElementById("gestureStatus").innerText="☝️ 指尖对准扇形内的卡牌";
+            }
+        } else {
+            currentGestureValid=false;
+            if(timerActive) stopTimer();
+            hoverCardId=null;
+            if(isDeckStacked) document.getElementById("gestureStatus").innerText="✋ 五指张开保持1秒，洗牌展开";
+            else if(phase===3 && !isRevealMode) document.getElementById("gestureStatus").innerText="抽牌完成，是帅图续命，还是视频处刑？";
+            else document.getElementById("gestureStatus").innerText="⚡ 等待手势";
+        }
+        drawCanvas();
+    }
+    
+    function startTimerForCard(cardId){
+        if(phase>=3) return;
+        if(timerActive) return;
+        timerSec=0; timerActive=true;
+        if(timerIntervalId) clearInterval(timerIntervalId);
+        timerIntervalId=setInterval(()=>{
+            if(!currentGestureValid || hoverCardId!==cardId || phase>=3 || isShuffling || isRevealMode){ stopTimer(); return; }
+            timerSec+=0.1;
+            let percent=Math.min(100,(timerSec/1.0)*100);
+            updateTimerRing(percent);
+            if(timerSec>=1.0){
+                stopTimer();
+                if(!cards.find(c=>c.id===cardId)?.removed && phase<3) performDraw(cardId);
+                hoverCardId=null;
+                updateTimerRing(0);
+            }
+        },100);
+    }
+    function stopTimer(){ if(timerIntervalId){ clearInterval(timerIntervalId); timerIntervalId=null; } timerActive=false; timerSec=0; updateTimerRing(0); }
+    function updateTimerRing(percent){ let ring=document.getElementById('timerRing'); let deg=(percent/100)*360; ring.style.background=`conic-gradient(#ffd966 ${deg}deg, #3a2e1f ${deg}deg)`; ring.innerText=`${Math.floor(percent)}%`; }
+    
+    // 鼠标点击翻牌区卡片放大
+    document.querySelectorAll('.reveal-slot').forEach(slot=>{ slot.addEventListener('click',(e)=>{ if(!isRevealMode) return; if(isModalOpen) return; const index=parseInt(slot.getAttribute('data-index')); if(!isNaN(index) && index>=0 && index<drawnTempCards.length) enlargeCard(index); }); });
+    // 鼠标点击扇形抽牌
+    canvas.addEventListener('click',(e)=>{ if(isShuffling) return; if(isDeckStacked) return; if(isSpread && !isRevealMode && phase<3){ const rect=canvas.getBoundingClientRect(); const scaleX=canvas.width/rect.width; const scaleY=canvas.height/rect.height; const mouseX=(e.clientX-rect.left)*scaleX; const mouseY=(e.clientY-rect.top)*scaleY; const clickedCard=findNearestCard(mouseX,mouseY); if(clickedCard && !clickedCard.removed) performDraw(clickedCard.id); } });
+    
+    function initMediaPipe(){
+        hands=new Hands({ locateFile: (file)=>`https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}` });
+        hands.setOptions({ maxNumHands:1, modelComplexity:1, minDetectionConfidence:0.5, minTrackingConfidence:0.5 });
+        hands.onResults(onHandResults);
+        video=document.createElement('video'); video.style.display='none'; document.body.appendChild(video);
+        camera=new Camera(video,{ onFrame:async()=>{ if(frameIdx%frameSkip===0) await hands.send({image:video}); frameIdx++; }, width:640, height:480 });
+        camera.start().catch(err=>console.warn("摄像头启动失败",err));
+    }
+    
+    document.getElementById('closeVideoModalBtn').addEventListener('click',closeAllModals);
+    document.getElementById('closeImageModalBtn').addEventListener('click',closeAllModals);
+    document.getElementById('resetBtn').addEventListener('click',()=>{ startShuffleAndReset(); });
+    document.getElementById('resetAfterReveal').addEventListener('click',()=>{ startShuffleAndReset(); });
+    
+    initMediaPipe();
+    initSpreadCards();
+    drawCanvas();
+    function animate(){ if(!isShuffling) drawCanvas(); else drawShuffleAnimation(); requestAnimationFrame(animate); }
+    animate();
+    window.addEventListener('resize',()=>{ if(isSpread && !isDeckStacked) computeCardPositions(); drawCanvas(); });
+</script>
+</body>
+</html>
